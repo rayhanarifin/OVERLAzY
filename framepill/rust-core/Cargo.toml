@@ -1,0 +1,13 @@
+[package]
+name = "framepill"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-lightweight game performance & frame-time monitor for Android (Shizuku/ADB) built in Rust"
+license = "MIT"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
