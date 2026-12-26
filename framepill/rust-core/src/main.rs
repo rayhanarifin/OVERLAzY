@@ -3,7 +3,7 @@ mod metrics;
 
 use std::env;
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -63,6 +63,12 @@ fn unix_timestamp_secs() -> u64 {
         .as_secs()
 }
 
+fn emit(line: &str) {
+    let mut out = io::stdout();
+    let _ = writeln!(out, "{}", line);
+    let _ = out.flush();
+}
+
 fn main() {
     let cfg = match parse_args() {
         Ok(c) => c,
@@ -84,9 +90,12 @@ fn main() {
         Some(f)
     });
 
-    println!("FramePill v0.1.0 | Target: {} | Interval: {}ms", cfg.package, cfg.interval_ms);
+    emit(&format!(
+        "FramePill v0.1.0 | Target: {} | Interval: {}ms",
+        cfg.package, cfg.interval_ms
+    ));
     if let Some(ref p) = cfg.csv_path {
-        println!("CSV Logging aktif -> {}", p);
+        emit(&format!("CSV Logging aktif -> {}", p));
     }
 
     let mut current_layer: Option<String> = None;
@@ -95,9 +104,9 @@ fn main() {
         if current_layer.is_none() {
             current_layer = android::find_active_layer(&cfg.package);
             if let Some(ref layer) = current_layer {
-                println!("[INFO] Layer ditemukan: {}", layer);
+                emit(&format!("[INFO] Layer ditemukan: {}", layer));
             } else {
-                println!("[WAIT] Menunggu {} aktif di layar...", cfg.package);
+                emit(&format!("[WAIT] Menunggu {} aktif di layar...", cfg.package));
                 thread::sleep(Duration::from_millis(cfg.interval_ms));
                 continue;
             }
@@ -108,10 +117,10 @@ fn main() {
 
         match android::dump_latency(layer).and_then(|raw| metrics::parse_surfaceflinger_latency(&raw)) {
             Some(m) => {
-                println!(
+                emit(&format!(
                     "FPS: {:5.1} | 1% Low: {:5.1} | FT: {:5.2}ms (Max: {:5.2}ms) | Temp: {:.1}°C",
                     m.avg_fps, m.low_1_percent_fps, m.avg_frame_time_ms, m.max_frame_time_ms, temp_c
-                );
+                ));
 
                 if let Some(ref mut f) = csv_file {
                     let _ = writeln!(
@@ -124,9 +133,11 @@ fn main() {
                         m.max_frame_time_ms,
                         temp_c
                     );
+                    let _ = f.flush();
                 }
             }
             None => {
+                emit("[WAIT] Data frame kosong, mencari ulang layer...");
                 current_layer = None;
             }
         }
