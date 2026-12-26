@@ -1,28 +1,51 @@
 use std::process::Command;
 
-/// Mencari nama layer SurfaceFlinger milik package tertentu
-pub fn find_active_layer(package_filter: &str) -> Option<String> {
-    let output = Command::new("dumpsys")
+/// Mencari semua kandidat layer SurfaceFlinger milik package tertentu (case-insensitive)
+/// Prioritas: BLAST + SurfaceView -> SurfaceView -> layer lainnya
+pub fn find_active_layers(package_filter: &str) -> Vec<String> {
+    let output = match Command::new("dumpsys")
         .args(["SurfaceFlinger", "--list"])
         .output()
-        .ok()?;
+    {
+        Ok(o) => o,
+        Err(_) => return Vec::new(),
+    };
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut fallback = None;
+    let filter_lower = package_filter.to_lowercase();
+
+    let mut priority_blast = Vec::new();
+    let mut priority_sv = Vec::new();
+    let mut fallback = Vec::new();
 
     for line in stdout.lines() {
         let trimmed = line.trim();
-        if trimmed.contains(package_filter) {
-            if trimmed.contains("SurfaceView") {
-                return Some(trimmed.to_string());
-            }
-            if fallback.is_none() {
-                fallback = Some(trimmed.to_string());
-            }
+        let lower = trimmed.to_lowercase();
+
+        if !lower.contains(&filter_lower) {
+            continue;
+        }
+        // Lewati layer dekorasi/background yang tidak punya data frame game
+        if lower.contains("background for")
+            || lower.contains("bounds for")
+            || lower.contains("animation leash")
+            || lower.contains("wallpaper")
+        {
+            continue;
+        }
+
+        if trimmed.contains("BLAST") && trimmed.contains("SurfaceView") {
+            priority_blast.push(trimmed.to_string());
+        } else if trimmed.contains("SurfaceView") {
+            priority_sv.push(trimmed.to_string());
+        } else {
+            fallback.push(trimmed.to_string());
         }
     }
 
-    fallback
+    priority_blast.extend(priority_sv);
+    priority_blast.extend(fallback);
+    priority_blast
 }
 
 /// Mengambil data latency mentah dari SurfaceFlinger
@@ -36,7 +59,13 @@ pub fn dump_latency(layer: &str) -> Option<String> {
         return None;
     }
 
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    let raw = String::from_utf8_lossy(&output.stdout).into_owned();
+    // Hanya anggap valid jika ada lebih dari 1 baris (baris pertama cuma refresh period)
+    if raw.lines().count() > 1 {
+        Some(raw)
+    } else {
+        None
+    }
 }
 
 /// Mengambil suhu baterai (dalam °C) via `dumpsys battery`
