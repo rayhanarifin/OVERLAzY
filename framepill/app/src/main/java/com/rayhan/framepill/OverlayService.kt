@@ -96,25 +96,47 @@ class OverlayService : Service() {
                     String::class.java
                 )
                 method.isAccessible = true
-                process = method.invoke(
+                val proc = method.invoke(
                     null,
                     arrayOf(binPath, targetPkg, "--interval", "500"),
                     null,
                     null
                 ) as Process
+                process = proc
 
-                val reader = BufferedReader(InputStreamReader(process!!.inputStream))
-                while (running) {
-                    val line = reader.readLine() ?: break
-                    if (line.startsWith("FPS:")) {
-                        val fps = Regex("""FPS:\s+([0-9.]+)""").find(line)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                        val ft = Regex("""FT:\s+([0-9.]+)""").find(line)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                        val temp = Regex("""Temp:\s+([0-9.]+)""").find(line)?.groupValues?.get(1) ?: "--"
-                        pillView.post { pillView.updateMetrics(fps, ft, temp) }
+                // Pantau stderr di thread terpisah agar error langsung kelihatan di overlay
+                thread(isDaemon = true) {
+                    try {
+                        val errReader = BufferedReader(InputStreamReader(proc.errorStream))
+                        while (running) {
+                            val errLine = errReader.readLine() ?: break
+                            pillView.post { pillView.setStatus("Err: ${errLine.take(18)}") }
+                        }
+                    } catch (_: Exception) {
                     }
                 }
+
+                val reader = BufferedReader(InputStreamReader(proc.inputStream))
+                while (running) {
+                    val line = reader.readLine() ?: break
+                    when {
+                        line.startsWith("FPS:") -> {
+                            val fps = Regex("""FPS:\s+([0-9.]+)""").find(line)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                            val ft = Regex("""FT:\s+([0-9.]+)""").find(line)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                            val temp = Regex("""Temp:\s+([0-9.]+)""").find(line)?.groupValues?.get(1) ?: "--"
+                            pillView.post { pillView.updateMetrics(fps, ft, temp) }
+                        }
+                        line.startsWith("[WAIT]") -> pillView.post { pillView.setStatus("No layer...") }
+                        line.startsWith("[INFO]") -> pillView.post { pillView.setStatus("Locked!") }
+                    }
+                }
+
+                if (running) {
+                    val code = runCatching { proc.waitFor() }.getOrDefault(-1)
+                    pillView.post { pillView.setStatus("Exit: $code") }
+                }
             } catch (e: Exception) {
-                pillView.post { pillView.setStatus("Err: ${e.message}") }
+                pillView.post { pillView.setStatus("Err: ${e.message?.take(18)}") }
             }
         }
     }
