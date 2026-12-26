@@ -102,10 +102,18 @@ fn main() {
 
     loop {
         if current_layer.is_none() {
-            current_layer = android::find_active_layer(&cfg.package);
-            if let Some(ref layer) = current_layer {
-                emit(&format!("[INFO] Layer ditemukan: {}", layer));
-            } else {
+            let candidates = android::find_active_layers(&cfg.package);
+            for layer in candidates {
+                if let Some(raw) = android::dump_latency(&layer) {
+                    if metrics::parse_surfaceflinger_latency(&raw).is_some() {
+                        emit(&format!("[INFO] Layer ditemukan: {}", layer));
+                        current_layer = Some(layer);
+                        break;
+                    }
+                }
+            }
+
+            if current_layer.is_none() {
                 emit(&format!("[WAIT] Menunggu {} aktif di layar...", cfg.package));
                 thread::sleep(Duration::from_millis(cfg.interval_ms));
                 continue;
